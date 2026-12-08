@@ -1,0 +1,11 @@
+﻿services:
+  petition-web:
+    image: python:3.11-slim
+    container_name: online-petition-system
+    working_dir: /app
+    volumes:
+      - .:/app
+    ports:
+      - "8080:8000"
+    command: sh -c "pip install --no-cache-dir fastapi uvicorn jinja2 python-multipart && uvicorn main:app --host 0.0.0.0 --port 8000"
+    restart: unless-stopped
