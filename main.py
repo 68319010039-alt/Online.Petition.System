@@ -1,4 +1,4 @@
-﻿from fastapi import FastAPI, Form, UploadFile, File, Request
+from fastapi import FastAPI, Form, UploadFile, File, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 import sqlite3, os, shutil, csv, io, html
@@ -143,9 +143,16 @@ HTML_TEMPLATE = """
             </form>
         </div>
 
+        {ADMIN_SECTION}
+    </div>
+</body>
+</html>
+"""
+
+ADMIN_SECTION_TEMPLATE = """
         <div class="bg-white p-6 rounded-xl shadow-sm border-t-4 border-amber-400 border-x border-b border-amber-200 space-y-4">
             <div class="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 border-b border-amber-200 pb-3">
-                <h2 class="text-lg font-bold text-red-900">รายการคำร้องทั้งหมดในระบบ</h2>
+                <h2 class="text-lg font-bold text-red-900">รายการคำร้องทั้งหมดในระบบ (สำหรับเจ้าหน้าที่)</h2>
                 <a href="/export" class="bg-amber-400 hover:bg-amber-500 text-red-950 text-sm font-bold px-4 py-2 rounded-lg shadow-sm transition">
                     ดาวน์โหลดรายงาน (.CSV / Excel)
                 </a>
@@ -176,7 +183,7 @@ HTML_TEMPLATE = """
                             <th class="py-3 px-3">ประเภท / รายวิชา / รายละเอียด</th>
                             <th class="py-3 px-3">ไฟล์แนบ</th>
                             <th class="py-3 px-3">สถานะ</th>
-                            {ADMIN_TH}
+                            <th class="py-3 px-3 text-center rounded-tr-lg">จัดการคำร้อง</th>
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-amber-100 text-sm">
@@ -185,28 +192,18 @@ HTML_TEMPLATE = """
                 </table>
             </div>
         </div>
-    </div>
-</body>
-</html>
 """
 
 @app.get("/", response_class=HTMLResponse)
-def index(request: Request, q: str = "", status: str = "", error: str = ""):
+def index(request: Request, q: str = "", status: str = "", error: str = "", success: str = ""):
     admin = is_admin(request)
-    conn = sqlite3.connect(DB_NAME)
-    query = "SELECT id, created_at, fullname, student_id, class_level, major, subject, topic, detail, status, attachment FROM petitions WHERE 1=1"
-    params = []
-    if q.strip():
-        query += " AND (fullname LIKE ? OR student_id LIKE ? OR class_level LIKE ? OR major LIKE ? OR subject LIKE ? OR topic LIKE ? OR detail LIKE ?)"
-        like_q = f"%{q.strip()}%"
-        params.extend([like_q]*7)
-    if status.strip():
-        query += " AND status = ?"
-        params.append(status.strip())
-    query += " ORDER BY id DESC"
 
-    items = conn.execute(query, params).fetchall()
-    conn.close()
+    if error == "1":
+        alert_box = '<div class="bg-red-100 border border-red-400 text-red-900 px-4 py-3 rounded-lg text-sm font-semibold">รหัสผ่านเจ้าหน้าที่ไม่ถูกต้อง หรือคุณไม่มีสิทธิ์เข้าถึงส่วนนี้</div>'
+    elif success == "1":
+        alert_box = '<div class="bg-emerald-100 border border-emerald-400 text-emerald-900 px-4 py-3 rounded-lg text-sm font-semibold">ส่งคำร้องเข้าระบบเรียบร้อยแล้ว เจ้าหน้าที่จะดำเนินการตรวจสอบข้อมูลของท่านต่อไป</div>'
+    else:
+        alert_box = ""
 
     if admin:
         auth_bar = """
@@ -215,7 +212,57 @@ def index(request: Request, q: str = "", status: str = "", error: str = ""):
             <a href="/logout" class="bg-amber-400 hover:bg-amber-500 text-red-950 text-xs font-bold px-3 py-1.5 rounded">ออกจากระบบ</a>
         </div>
         """
-        admin_th = '<th class="py-3 px-3 text-center rounded-tr-lg">จัดการคำร้อง</th>'
+
+        conn = sqlite3.connect(DB_NAME)
+        query = "SELECT id, created_at, fullname, student_id, class_level, major, subject, topic, detail, status, attachment FROM petitions WHERE 1=1"
+        params = []
+        if q.strip():
+            query += " AND (fullname LIKE ? OR student_id LIKE ? OR class_level LIKE ? OR major LIKE ? OR subject LIKE ? OR topic LIKE ? OR detail LIKE ?)"
+            like_q = f"%{q.strip()}%"
+            params.extend([like_q]*7)
+        if status.strip():
+            query += " AND status = ?"
+            params.append(status.strip())
+        query += " ORDER BY id DESC"
+
+        items = conn.execute(query, params).fetchall()
+        conn.close()
+
+        rows_html = ""
+        for item in items:
+            pid, created_at, fullname, sid, c_level, major, subject, topic, detail, st, attachment = item
+            badge = "bg-amber-100 text-amber-900 border border-amber-300" if st == "รอดำเนินการ" else (
+                "bg-emerald-100 text-emerald-800 border border-emerald-300" if st == "อนุมัติแล้ว" else "bg-red-100 text-red-800 border border-red-300"
+            )
+            file_html = f'<a href="/uploads/{html.escape(attachment)}" target="_blank" class="text-red-700 hover:underline text-xs font-semibold">เปิดดูไฟล์</a>' if attachment else '<span class="text-slate-400 text-xs">-</span>'
+
+            edu_info = f'<br><span class="text-xs text-red-800 font-medium">{html.escape(c_level)} {html.escape(major)}</span>' if (c_level or major) else ""
+            subj_info = f'<span class="text-xs font-semibold text-slate-700">วิชา: {html.escape(subject)}</span><br>' if subject else ""
+
+            rows_html += f"""
+            <tr class="hover:bg-amber-50/70">
+                <td class="py-3 px-3 font-semibold text-red-900">#{pid}</td>
+                <td class="py-3 px-3 text-slate-500 whitespace-nowrap">{html.escape(created_at)}</td>
+                <td class="py-3 px-3">{html.escape(fullname)}<br><span class="text-xs text-slate-500">รหัส: {html.escape(sid)}</span>{edu_info}</td>
+                <td class="py-3 px-3"><span class="font-semibold text-slate-800">{html.escape(topic)}</span><br>{subj_info}<span class="text-xs text-slate-500">{html.escape(detail)}</span></td>
+                <td class="py-3 px-3">{file_html}</td>
+                <td class="py-3 px-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold {badge}">{html.escape(st)}</span></td>
+                <td class="py-3 px-3 text-center space-x-1 whitespace-nowrap">
+                    <a href="/status/{pid}/อนุมัติแล้ว" class="inline-block bg-emerald-600 text-white text-xs px-2.5 py-1 rounded hover:bg-emerald-700">อนุมัติ</a>
+                    <a href="/status/{pid}/ไม่อนุมัติ" class="inline-block bg-red-600 text-white text-xs px-2.5 py-1 rounded hover:bg-red-700">ไม่อนุมัติ</a>
+                    <a href="/delete/{pid}" onclick="return confirm('ยืนยันการลบคำร้องเลขที่ #{pid} ใช่หรือไม่? (ลบแล้วไม่สามารถกู้คืนได้)');" class="inline-block bg-slate-700 text-white text-xs px-2.5 py-1 rounded hover:bg-slate-900">ลบ</a>
+                </td>
+            </tr>
+            """
+
+        if not rows_html:
+            rows_html = '<tr><td colspan="7" class="py-6 text-center text-slate-400">ไม่พบรายการคำร้องที่ตรงกับเงื่อนไข</td></tr>'
+
+        admin_section = ADMIN_SECTION_TEMPLATE.replace("{SEARCH_Q}", html.escape(q))
+        admin_section = admin_section.replace("{SEL_PENDING}", "selected" if status == "รอดำเนินการ" else "")
+        admin_section = admin_section.replace("{SEL_APPROVED}", "selected" if status == "อนุมัติแล้ว" else "")
+        admin_section = admin_section.replace("{SEL_REJECTED}", "selected" if status == "ไม่อนุมัติ" else "")
+        admin_section = admin_section.replace("{ROWS}", rows_html)
     else:
         auth_bar = """
         <form action="/login" method="post" class="flex items-center gap-2">
@@ -224,55 +271,11 @@ def index(request: Request, q: str = "", status: str = "", error: str = ""):
             <button type="submit" class="bg-amber-400 hover:bg-amber-500 text-red-950 text-xs font-bold px-3 py-2 rounded-lg shadow">เข้าสู่ระบบเจ้าหน้าที่</button>
         </form>
         """
-        admin_th = ""
-
-    alert_box = '<div class="bg-red-100 border border-red-400 text-red-900 px-4 py-3 rounded-lg text-sm font-semibold">รหัสผ่านเจ้าหน้าที่ไม่ถูกต้อง กรุณาลองใหม่อีกครั้ง</div>' if error == "1" else ""
-
-    rows_html = ""
-    for item in items:
-        pid, created_at, fullname, sid, c_level, major, subject, topic, detail, st, attachment = item
-        badge = "bg-amber-100 text-amber-900 border border-amber-300" if st == "รอดำเนินการ" else (
-            "bg-emerald-100 text-emerald-800 border border-emerald-300" if st == "อนุมัติแล้ว" else "bg-red-100 text-red-800 border border-red-300"
-        )
-        file_html = f'<a href="/uploads/{html.escape(attachment)}" target="_blank" class="text-red-700 hover:underline text-xs font-semibold">เปิดดูไฟล์</a>' if attachment else '<span class="text-slate-400 text-xs">-</span>'
-        
-        edu_info = ""
-        if c_level or major:
-            edu_info = f'<br><span class="text-xs text-red-800 font-medium">{html.escape(c_level)} {html.escape(major)}</span>'
-        
-        subj_info = f'<span class="text-xs font-semibold text-slate-700">วิชา: {html.escape(subject)}</span><br>' if subject else ""
-
-        admin_td = f"""
-            <td class="py-3 px-3 text-center space-x-1 whitespace-nowrap">
-                <a href="/status/{pid}/อนุมัติแล้ว" class="inline-block bg-emerald-600 text-white text-xs px-2.5 py-1 rounded hover:bg-emerald-700">อนุมัติ</a>
-                <a href="/status/{pid}/ไม่อนุมัติ" class="inline-block bg-red-600 text-white text-xs px-2.5 py-1 rounded hover:bg-red-700">ไม่อนุมัติ</a>
-                <a href="/delete/{pid}" onclick="return confirm('ยืนยันการลบคำร้องเลขที่ #{pid} ใช่หรือไม่? (ลบแล้วไม่สามารถกู้คืนได้)');" class="inline-block bg-slate-700 text-white text-xs px-2.5 py-1 rounded hover:bg-slate-900">ลบ</a>
-            </td>
-        """ if admin else ""
-
-        rows_html += f"""
-        <tr class="hover:bg-amber-50/70">
-            <td class="py-3 px-3 font-semibold text-red-900">#{pid}</td>
-            <td class="py-3 px-3 text-slate-500 whitespace-nowrap">{html.escape(created_at)}</td>
-            <td class="py-3 px-3">{html.escape(fullname)}<br><span class="text-xs text-slate-500">รหัส: {html.escape(sid)}</span>{edu_info}</td>
-            <td class="py-3 px-3"><span class="font-semibold text-slate-800">{html.escape(topic)}</span><br>{subj_info}<span class="text-xs text-slate-500">{html.escape(detail)}</span></td>
-            <td class="py-3 px-3">{file_html}</td>
-            <td class="py-3 px-3 whitespace-nowrap"><span class="px-2.5 py-1 rounded-full text-xs font-semibold {badge}">{html.escape(st)}</span></td>
-            {admin_td}
-        </tr>
-        """
-
-    if not rows_html:
-        colspan = "7" if admin else "6"
-        rows_html = f'<tr><td colspan="{colspan}" class="py-6 text-center text-slate-400">ไม่พบรายการคำร้องที่ตรงกับเงื่อนไข</td></tr>'
+        admin_section = ""
 
     page = HTML_TEMPLATE.replace("{COLLEGE_NAME}", html.escape(COLLEGE_NAME)).replace("{LOGO_HTML}", get_logo_html())
     page = page.replace("{AUTH_BAR}", auth_bar).replace("{ALERT_BOX}", alert_box)
-    page = page.replace("{SEARCH_Q}", html.escape(q))
-    page = page.replace("{SEL_PENDING}", "selected" if status == "รอดำเนินการ" else "")
-    page = page.replace("{SEL_APPROVED}", "selected" if status == "อนุมัติแล้ว" else "")
-    page = page.replace("{SEL_REJECTED}", "selected" if status == "ไม่อนุมัติ" else "")
-    page = page.replace("{ADMIN_TH}", admin_th).replace("{ROWS}", rows_html)
+    page = page.replace("{ADMIN_SECTION}", admin_section)
     return page
 
 @app.post("/login")
@@ -316,7 +319,7 @@ def submit(
     )
     conn.commit()
     conn.close()
-    return RedirectResponse(url="/", status_code=303)
+    return RedirectResponse(url="/?success=1", status_code=303)
 
 @app.get("/status/{pid}/{new_status}")
 def update_status(request: Request, pid: int, new_status: str):
@@ -344,7 +347,9 @@ def delete_petition(request: Request, pid: int):
     return RedirectResponse(url="/", status_code=303)
 
 @app.get("/export")
-def export_csv():
+def export_csv(request: Request):
+    if not is_admin(request):
+        return RedirectResponse(url="/?error=1", status_code=303)
     conn = sqlite3.connect(DB_NAME)
     rows = conn.execute("SELECT id, created_at, fullname, student_id, class_level, major, subject, topic, detail, status, attachment FROM petitions ORDER BY id DESC").fetchall()
     conn.close()
