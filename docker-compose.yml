@@ -7,5 +7,5 @@
       - .:/app
     ports:
       - "8080:8000"
-    command: sh -c "pip install --no-cache-dir fastapi uvicorn jinja2 python-multipart && uvicorn main:app --host 0.0.0.0 --port 8000"
+    command: sh -c "pip install --default-timeout=100 --no-cache-dir fastapi uvicorn jinja2 python-multipart && uvicorn main:app --host 0.0.0.0 --port 8000"
     restart: unless-stopped
